@@ -1299,3 +1299,79 @@ TEST(mod_data, alpha_band_is_not_checked_against_a_single_band)
     EXPECT_NO_THROW(
         composite->get_interpolated_pixel_double(value, 1.0, 1.0, 0));
 }
+
+// EOL labels are parsed together with the first labels. If they restate the
+// format or size of the image with a different layout, the pixel data would
+// be decoded with that layout from a buffer sized for the first one, reading
+// past its end, so the file is refused
+TEST(vicar_data, eol_labels_that_change_the_layout_are_an_error)
+{
+    const std::string tmp_dir =
+        image_data::image_data_test_mkdtemp("/tmp/tmp.XXXXXX");
+    ASSERT_TRUE(tmp_dir.length() != 0);
+    const std::string path = tmp_dir + "/eol_format.vic";
+
+    // A 1x1 BYTE image whose EOL labels say FORMAT=REAL (4 bytes a pixel)
+    std::string labels = "LBLSIZE=80  FORMAT='BYTE'  ORG='BSQ'  NL=1  NS=1  "
+                         "NB=1  NBB=0  NLB=0  EOL=1";
+    labels.resize(80, ' ');
+    std::ofstream file(path, std::ofstream::binary | std::ofstream::trunc);
+    file << labels;
+    file.put(7);
+    file << "LBLSIZE=22 FORMAT=REAL";
+    file.close();
+
+    EXPECT_THROW(rsvp::VicarData::read_vicarfile(path), std::runtime_error);
+
+    ASSERT_TRUE(image_data::image_data_test_rm_directory(tmp_dir) == 0);
+}
+
+// A label whose number is not a number, or does not fit in an int, is
+// malformed input like any other, so it is a std::runtime_error rather than
+// the std::invalid_argument or std::out_of_range of the conversion
+TEST(vicar_data, a_label_that_is_not_a_number_is_an_error)
+{
+    const std::string tmp_dir =
+        image_data::image_data_test_mkdtemp("/tmp/tmp.XXXXXX");
+    ASSERT_TRUE(tmp_dir.length() != 0);
+    const std::string path = tmp_dir + "/bad_label.vic";
+
+    for (const std::string contents :
+         {std::string("LBLSIZE=x"),
+          std::string("LBLSIZE=99999999999999999999"),
+          std::string("LBLSIZE=40  NL=one  NS=1  NB=1      ")})
+    {
+        std::ofstream file(path, std::ofstream::binary | std::ofstream::trunc);
+        file << contents;
+        file.close();
+
+        EXPECT_THROW(rsvp::VicarData::read_vicarfile(path), std::runtime_error)
+            << contents;
+    }
+
+    ASSERT_TRUE(image_data::image_data_test_rm_directory(tmp_dir) == 0);
+}
+
+// The same goes for a PGM header, including one that ends before its width,
+// height and maximum value
+TEST(pgm_data, a_header_that_is_not_a_number_is_an_error)
+{
+    const std::string tmp_dir =
+        image_data::image_data_test_mkdtemp("/tmp/tmp.XXXXXX");
+    ASSERT_TRUE(tmp_dir.length() != 0);
+    const std::string path = tmp_dir + "/bad_header.pgm";
+
+    for (const std::string contents :
+         {std::string("P5"), std::string("P5\nwide 2\n255\n"),
+          std::string("P5\n2 2\n99999999999999999999\n")})
+    {
+        std::ofstream file(path, std::ofstream::binary | std::ofstream::trunc);
+        file << contents;
+        file.close();
+
+        EXPECT_THROW(rsvp::PGMData::read_pgm(path), std::runtime_error)
+            << contents;
+    }
+
+    ASSERT_TRUE(image_data::image_data_test_rm_directory(tmp_dir) == 0);
+}
