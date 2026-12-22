@@ -32,6 +32,24 @@ namespace rsvp
 
     namespace
     {
+        // Converts a number in a label to an int. A value that is not a
+        // number, or does not fit, is malformed input, so it is reported
+        // with a std::runtime_error like every other malformed label, rather
+        // than letting std::stoi's std::invalid_argument or std::out_of_range
+        // escape the reader.
+        int parse_label_int(const std::string &tag, const std::string &value)
+        {
+            try
+            {
+                return std::stoi(value);
+            }
+            catch (const std::logic_error &)
+            {
+                throw std::runtime_error("Invalid value for label " + tag +
+                                         ": `" + value + "`");
+            }
+        }
+
         // Decodes `count` pixels of one raw type into doubles, `stride`
         // doubles apart. Chosen once per file rather than switching on the
         // format and byte order for every pixel.
@@ -318,11 +336,11 @@ namespace rsvp
                 // We're still in the system labels
                 if (tag == "RECSIZE")
                 {
-                    recsize = std::stoi(value);
+                    recsize = parse_label_int(tag, value);
                 }
                 else if (tag == "LBLSIZE")
                 {
-                    lblsize = std::stoi(value);
+                    lblsize = parse_label_int(tag, value);
                 }
                 else if (tag == "FORMAT")
                 {
@@ -394,23 +412,23 @@ namespace rsvp
                 }
                 else if (tag == "NL")
                 {
-                    NL = std::stoi(value);
+                    NL = parse_label_int(tag, value);
                 }
                 else if (tag == "NS")
                 {
-                    NS = std::stoi(value);
+                    NS = parse_label_int(tag, value);
                 }
                 else if (tag == "NB")
                 {
-                    NB = std::stoi(value);
+                    NB = parse_label_int(tag, value);
                 }
                 else if (tag == "NBB")
                 {
-                    NBB = std::stoi(value);
+                    NBB = parse_label_int(tag, value);
                 }
                 else if (tag == "NLB")
                 {
-                    NLB = std::stoi(value);
+                    NLB = parse_label_int(tag, value);
                 }
                 else if (!is_system_label(tag))
                 {
@@ -532,11 +550,11 @@ namespace rsvp
 
                 if (tag.find("RECORD_BYTES") != std::string::npos)
                 {
-                    record_bytes = std::stoi(value);
+                    record_bytes = parse_label_int(tag, value);
                 }
                 else if (tag.find("LABEL_RECORDS") != std::string::npos)
                 {
-                    label_records = std::stoi(value);
+                    label_records = parse_label_int(tag, value);
                 }
 
                 if (record_bytes != 0 && label_records != 0)
@@ -575,7 +593,8 @@ namespace rsvp
 
         // Extract the size of the header labels
         std::string label_size_string = label_tag.substr(8, std::string::npos);
-        const long label_size = std::stol(label_size_string);
+        const long label_size =
+            parse_label_int("LBLSIZE", label_size_string);
 
         // Reset the stream back to the beginning of the vicar labels for
         // ease of ingestion and read it into a string
@@ -640,7 +659,8 @@ namespace rsvp
                                          "'does not match 'LBLSIZE'");
             }
 
-            auto eol_label_size = static_cast<unsigned int>(std::stoi(value));
+            auto eol_label_size =
+                static_cast<unsigned int>(parse_label_int(tag, value));
             // Subtract off the length of the string we've already read, as
             // well as the space delimiter
             eol_label_size -= eol_lblsize.size() + 1;
@@ -648,6 +668,28 @@ namespace rsvp
             // Append the EOL labels to the comments and parse them again
             append_from_file(comments, ht_file, eol_label_size);
             result->set_labels(comments);
+
+            // The pixel data was located, and the read buffer below is sized,
+            // from the first labels. The decoder reads with the labels as
+            // they are now, so EOL labels that restate FORMAT, NL, NS, NB,
+            // NBB or ORG with a different layout would make it read past the
+            // buffer. Such a file is malformed.
+            const size_t eol_run_bytes =
+                static_cast<size_t>(result->get_n1()) *
+                result->get_pixel_byte_count();
+            const size_t eol_record_bytes =
+                static_cast<size_t>(result->get_binary_prefix_byte_count()) +
+                eol_run_bytes;
+            if (eol_run_bytes != run_bytes ||
+                eol_record_bytes != record_bytes ||
+                static_cast<size_t>(result->get_n2()) * eol_record_bytes !=
+                    slab_bytes ||
+                static_cast<size_t>(result->get_n3()) * slab_bytes !=
+                    data_length)
+            {
+                throw std::runtime_error(
+                    path + ": EOL labels change the layout of the pixel data");
+            }
         }
 
         const bool raw_data_is_int = result->format == BYTE ||

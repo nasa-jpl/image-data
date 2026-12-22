@@ -7,6 +7,30 @@
 
 namespace rsvp
 {
+    namespace
+    {
+        // Converts a header number to an int. A value that is not a number,
+        // or does not fit, is malformed input, so it is reported with a
+        // std::runtime_error like the other header errors, rather than
+        // letting std::stoi's std::invalid_argument or std::out_of_range
+        // escape the reader.
+        int parse_header_int(const std::string &filename,
+                             const char *field,
+                             const std::string &value)
+        {
+            try
+            {
+                return std::stoi(value);
+            }
+            catch (const std::logic_error &)
+            {
+                throw std::runtime_error("Invalid PGM file " + filename +
+                                         ": " + field + " is `" + value +
+                                         "`, not a number");
+            }
+        }
+    } // namespace
+
     std::shared_ptr<PGMData> PGMData::read_pgm(const std::string &filename)
     {
         std::ifstream pgm_file(filename, std::ios::binary);
@@ -34,7 +58,11 @@ namespace rsvp
 
         while (tokens.size() < 3)
         {
-            pgm_file >> token;
+            if (!(pgm_file >> token))
+            {
+                throw std::runtime_error("Invalid PGM file " + filename +
+                                         ": File ends before its header does");
+            }
 
             // Ignore anything from a # to the next newline
             if (token.find('#') == 0)
@@ -49,9 +77,10 @@ namespace rsvp
         }
 
         std::shared_ptr<PGMData> result(new PGMData());
-        result->width = std::stoi(tokens[0]);
-        result->height = std::stoi(tokens[1]);
-        result->maximum_value = std::stoi(tokens[2]);
+        result->width = parse_header_int(filename, "width", tokens[0]);
+        result->height = parse_header_int(filename, "height", tokens[1]);
+        result->maximum_value =
+            parse_header_int(filename, "maximum value", tokens[2]);
         result->pixel_byte_count = (result->maximum_value < 256) ? 1 : 2;
 
         // We're now past the region of potential comments, so strip off
